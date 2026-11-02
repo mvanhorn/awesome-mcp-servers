@@ -97,6 +97,44 @@ afterEach(async () => {
 });
 
 describe("registry API server", () => {
+  it("returns destination-specific Codex TOML while preserving Cursor JSON", async () => {
+    const entry = catalogEntry({
+      id: "remote-mcp",
+      links: { endpoint: "https://example.invalid/mcp" },
+      install: { commands: [], env: [], confidence: "medium" },
+      transport: ["streamable-http"],
+      auth: { type: "none", notes: [] },
+    });
+    const baseUrl = await startServer([entry]);
+    const legacy = {
+      serverId: entry.id,
+      confidence: "medium",
+      config: { mcpServers: { [entry.id]: { url: "https://example.invalid/mcp" } } },
+      notes: [],
+    };
+    for (const client of ["codex", "cursor"]) {
+      const response = await fetch(`${baseUrl}/v1/servers/${entry.id}/install-config?client=${client}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.json()).toEqual(client === "codex" ? {
+        ...legacy,
+        client,
+        format: "toml",
+        filename: "config.toml",
+        configText: '[mcp_servers."remote-mcp"]\nurl = "https://example.invalid/mcp"\n',
+        notes: [expect.stringContaining("Merge")],
+      } : { ...legacy, client });
+    }
+    const invalid = await fetch(`${baseUrl}/v1/servers/${entry.id}/install-config?client=invalid`);
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({
+      error: {
+        message: "Unsupported client. Use claude-desktop, cursor, codex, or vscode.",
+        statusCode: 400,
+      },
+    });
+  });
+
   it("returns API discovery from the root path", async () => {
     const baseUrl = await startServer();
     const response = await fetch(baseUrl);

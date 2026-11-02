@@ -117,7 +117,7 @@ describe("generateClientConfig", () => {
         repo: "https://github.com/owner/demo",
         homepage: null,
         docs: null,
-        endpoint: "https://example.com/mcp",
+        endpoint: "https://example.invalid/mcp",
       },
       install: {
         commands: [],
@@ -127,18 +127,63 @@ describe("generateClientConfig", () => {
       transport: ["streamable-http"],
     });
 
-    expect(generateClientConfig(entry, "cursor")).toMatchObject({
+    const legacy = {
       serverId: "github-owner-demo",
-      client: "cursor",
       confidence: "medium",
       config: {
         mcpServers: {
           "github-owner-demo": {
-            url: "https://example.com/mcp",
+            url: "https://example.invalid/mcp",
           },
         },
       },
+      notes: [],
+    };
+    for (const client of ["claude", "cursor", "vscode"] as const) {
+      expect(generateClientConfig(entry, client)).toEqual({ ...legacy, client });
+    }
+    expect(generateClientConfig(entry, "codex")).toEqual({
+      ...legacy,
+      client: "codex",
+      format: "toml",
+      filename: "config.toml",
+      configText: '[mcp_servers."github-owner-demo"]\nurl = "https://example.invalid/mcp"\n',
+      notes: [expect.stringMatching(/Merge.*existing.*config\.toml.*trusted-project.*whole-file.*plugin.*\.mcp\.json/)],
     });
+  });
+
+  it("quotes Codex TOML keys and escapes stdio values and env placeholders", () => {
+    const entry = createEntry({
+      id: 'demo."\\\n\t\u0000\u001f\u007f',
+      install: {
+        commands: ['node "demo\\\\path\\\"file\n\t\u0001\b\f\r\u007f"'],
+        env: ['API.KEY"\\\n\t\u0000\u001f\u007f'],
+        confidence: "low",
+      },
+      auth: { type: "unknown", notes: [] },
+    });
+    const generated = generateClientConfig(entry, "codex");
+    expect(generated.configText).toBe(
+      '[mcp_servers."demo.\\"\\\\\\n\\t\\u0000\\u001f\\u007f"]\n' +
+      'command = "node"\n' +
+      'args = ["demo\\\\path\\"file\\n\\t\\u0001\\b\\f\\r\\u007f"]\n' +
+      '\n[mcp_servers."demo.\\"\\\\\\n\\t\\u0000\\u001f\\u007f".env]\n' +
+      '"API.KEY\\"\\\\\\n\\t\\u0000\\u001f\\u007f" = "<API.KEY\\"\\\\\\n\\t\\u0000\\u001f\\u007f>"\n'
+    );
+    expect(generated.config).toEqual(generateClientConfig(entry, "cursor").config);
+    expect(generated.confidence).toBe("low");
+    expect(generated.notes.slice(0, -1)).toEqual([
+      "Install confidence is low; verify this config before use.",
+      "Authentication requirements are unknown.",
+    ]);
+    expect(generateClientConfig(createEntry({
+      install: { commands: ["demo-mcp"], env: [], confidence: "medium" },
+    }), "codex").configText).toBe(
+      '[mcp_servers."github-owner-demo"]\ncommand = "demo-mcp"\nargs = []\n'
+    );
+    expect(generateClientConfig(createEntry(), "codex").configText).toBe(
+      '[mcp_servers."github-owner-demo"]\ncommand = "<command>"\nargs = ["<args>"]\n'
+    );
   });
 
   it("falls back when install commands are setup steps instead of launch commands", () => {
@@ -164,6 +209,12 @@ describe("generateClientConfig", () => {
     });
     expect(config.notes).toContain(
       "Install commands look like setup steps; provide the server launch command before use."
+    );
+    const codex = generateClientConfig(entry, "codex");
+    expect(codex.config).toEqual(config.config);
+    expect(codex.notes.slice(0, -1)).toEqual(config.notes);
+    expect(codex.configText).toBe(
+      '[mcp_servers."github-owner-demo"]\ncommand = "<command>"\nargs = ["<args>"]\n'
     );
   });
 });

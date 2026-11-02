@@ -102,6 +102,31 @@ Generate an install config:
 curl "$MCP_INDEX_API_URL/v1/servers/github-crystaldba-postgres-mcp-22e80ea8/install-config?client=claude-desktop"
 ```
 
+Install-config responses retain `serverId`, `client`, `confidence`, `config.mcpServers`, and `notes` for every client. For `client=codex`, the JSON response additionally includes `format: "toml"`, `filename: "config.toml"`, and copyable `configText`:
+
+```json
+{
+  "serverId": "example-mcp",
+  "client": "codex",
+  "confidence": "medium",
+  "config": {
+    "mcpServers": {
+      "example-mcp": { "url": "https://example.invalid/mcp" }
+    }
+  },
+  "notes": [
+    "Merge this snippet into the MCP section of an existing user config.toml or trusted-project config.toml; it is not a whole-file replacement and is distinct from plugin .mcp.json."
+  ],
+  "format": "toml",
+  "filename": "config.toml",
+  "configText": "[mcp_servers.\"example-mcp\"]\nurl = \"https://example.invalid/mcp\"\n"
+}
+```
+
+The TOML snippet uses the same selected URL or stdio command, args, and environment placeholders as the legacy JSON. Existing authentication, setup warnings, and confidence remain unchanged; Codex adds a destination note. Merge the snippet into the MCP section of an existing user or trusted-project `config.toml`. It is not a whole-file replacement or plugin `.mcp.json` configuration. Claude Desktop, Cursor, and VS Code responses do not include the new fields.
+
+The tensorblock.co install/copy panel is hosted outside this repository and needs a separate website change to consume `configText`, `format`, and `filename` for Codex instead of copying `config.mcpServers` JSON.
+
 ## Railway Deployment
 
 The API is designed to run as a Railway service from this repository.

@@ -10,6 +10,9 @@ export interface GeneratedConfig {
     mcpServers: Record<string, ServerConfig>;
   };
   notes: string[];
+  format?: "toml";
+  filename?: "config.toml";
+  configText?: string;
 }
 
 type ServerConfig =
@@ -32,6 +35,11 @@ export const generateClientConfig = (
   client: ClientName
 ): GeneratedConfig => {
   const serverConfig = buildServerConfig(entry);
+  const notes = buildNotes(entry);
+
+  if (client === "codex") {
+    notes.push("Merge this snippet into the MCP section of an existing user config.toml or trusted-project config.toml; it is not a whole-file replacement and is distinct from plugin .mcp.json.");
+  }
 
   return {
     serverId: entry.id,
@@ -42,8 +50,38 @@ export const generateClientConfig = (
         [entry.id]: serverConfig,
       },
     },
-    notes: buildNotes(entry),
+    notes,
+    ...(client === "codex" ? {
+      format: "toml" as const,
+      filename: "config.toml" as const,
+      configText: serializeCodexConfig(entry.id, serverConfig),
+    } : {}),
   };
+};
+
+// JSON basic-string escapes also work in TOML, which additionally forbids raw DEL.
+const quoteTomlString = (value: string): string =>
+  JSON.stringify(value).replace(/\u007f/g, "\\u007f");
+
+const serializeCodexConfig = (serverId: string, config: ServerConfig): string => {
+  const table = `mcp_servers.${quoteTomlString(serverId)}`;
+  const lines = [`[${table}]`];
+
+  if ("url" in config) {
+    lines.push(`url = ${quoteTomlString(config.url)}`);
+  } else {
+    lines.push(`command = ${quoteTomlString(config.command)}`);
+    lines.push(`args = [${config.args.map(quoteTomlString).join(", ")}]`);
+
+    if (config.env && Object.keys(config.env).length > 0) {
+      lines.push("", `[${table}.env]`);
+      for (const [name, value] of Object.entries(config.env)) {
+        lines.push(`${quoteTomlString(name)} = ${quoteTomlString(value)}`);
+      }
+    }
+  }
+
+  return `${lines.join("\n")}\n`;
 };
 
 const buildServerConfig = (entry: CatalogEntry): ServerConfig => {
